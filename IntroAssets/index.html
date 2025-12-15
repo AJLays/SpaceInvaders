@@ -1,0 +1,305 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Project Xtreme Intro</title>
+    <style>
+        html, body {
+            margin: 0;
+            background: #000;
+            height: 100%;
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* ✅ Skip button (white, same style as text) */
+        #skipBtn {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            z-index: 9999;
+            font: 12px monospace;
+            color: #fff;
+            background: transparent;
+            border: 1px solid #fff;
+            padding: 8px 12px;
+            cursor: pointer;
+            /* subtle HUD-ish feel without changing color */
+            letter-spacing: 0.5px;
+        }
+
+            #skipBtn:hover {
+                background: rgba(255, 255, 255, 0.10);
+            }
+
+            #skipBtn:active {
+                background: rgba(255, 255, 255, 0.20);
+            }
+    </style>
+</head>
+<body>
+    <!-- ✅ Skip button -->
+    <button id="skipBtn" type="button">SKIP</button>
+
+    <canvas id="c"></canvas>
+
+    <script>
+        const canvas = document.getElementById("c");
+        const ctx = canvas.getContext("2d");
+
+        function resize() {
+            canvas.width = 320;
+            canvas.height = 180;
+        }
+        resize();
+        window.addEventListener("resize", resize);
+
+        // --- Rocket PNGs (flame animation by swapping images) ---
+        const rocketImg1 = new Image();
+        const rocketImg2 = new Image();
+        rocketImg1.src = "https://appassets/flame_state_1.png";
+        rocketImg2.src = "https://appassets/flame_state_2.png";
+
+        let rocket1Ready = false;
+        let rocket2Ready = false;
+
+        rocketImg1.onload = () => rocket1Ready = true;
+        rocketImg2.onload = () => rocket2Ready = true;
+
+        rocketImg1.onerror = () => console.log("FAILED TO LOAD flame_state_1.png");
+        rocketImg2.onerror = () => console.log("FAILED TO LOAD flame_state_2.png");
+
+        // Rocket size + position
+        const rocketDrawW = 60;
+        const rocketDrawH = 60;
+        let shipY = 75; // move up/down (smaller = higher)
+
+        // --- Stars ---
+        const starsFar = Array.from({ length: 40 }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            s: 1,
+            v: 0.2 + Math.random() * 0.3
+        }));
+        const starsNear = Array.from({ length: 25 }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            s: 2,
+            v: 0.6 + Math.random() * 0.6
+        }));
+
+        function stepStars(stars) {
+            for (const st of stars) {
+                st.x -= st.v;
+                if (st.x < -2) {
+                    st.x = canvas.width + 2;
+                    st.y = Math.random() * canvas.height;
+                }
+            }
+        }
+
+        function drawStars(stars, color = "#fff") {
+            ctx.fillStyle = color;
+            for (const st of stars) ctx.fillRect(st.x, st.y, st.s, st.s);
+        }
+
+        // --- Lines ---
+        const lines = [
+            "welcome to PROJECT XTREME.",
+            "the aliens are coming.",
+            "but they can't invade us.",
+            "not if we invade them first."
+        ];
+
+        // --- Typing state machine ---
+        let currentLine = 0;
+        let phase = "typing"; // typing -> hold -> deleting
+        let typedLen = 0;
+        let holdTimer = 0;
+
+        const baseTypeSpeed = 10;   // chars/sec at start
+        const minTypeSpeed = 3;    // chars/sec near end
+        const deleteSpeed = 28;   // deleting
+        const holdDuration = 1.0;  // hold after typing a line
+
+        let lastTime = performance.now();
+
+        function easedTypeSpeed(progress) {
+            const eased = 1 - (progress * progress); // quadratic ease-out
+            return minTypeSpeed + (baseTypeSpeed - minTypeSpeed) * eased;
+        }
+
+        function drawLineWithTeal(line, x, y) {
+            const teal = "#2fffdc";
+            const white = "#ffffff";
+            const key = "PROJECT XTREME";
+            const idx = line.indexOf(key);
+
+            if (idx === -1) {
+                ctx.fillStyle = white;
+                ctx.fillText(line, x, y);
+                return;
+            }
+
+            const before = line.slice(0, idx);
+            const middle = key;
+            const after = line.slice(idx + key.length);
+
+            ctx.fillStyle = white;
+            ctx.fillText(before, x, y);
+
+            const beforeW = ctx.measureText(before).width;
+            ctx.fillStyle = teal;
+            ctx.fillText(middle, x + beforeW, y);
+
+            const middleW = ctx.measureText(middle).width;
+            ctx.fillStyle = white;
+            ctx.fillText(after, x + beforeW + middleW, y);
+        }
+
+        function updateTyping(dt) {
+            if (currentLine >= lines.length) return;
+
+            const line = lines[currentLine];
+
+            if (phase === "typing") {
+                const progress = typedLen / line.length;
+                const spd = easedTypeSpeed(progress);
+                typedLen += spd * dt;
+
+                if (typedLen >= line.length) {
+                    typedLen = line.length;
+                    phase = "hold";
+                    holdTimer = 0;
+                }
+            } else if (phase === "hold") {
+                holdTimer += dt;
+                if (holdTimer >= holdDuration) phase = "deleting";
+            } else if (phase === "deleting") {
+                typedLen -= deleteSpeed * dt;
+                if (typedLen <= 0) {
+                    typedLen = 0;
+                    currentLine++;
+                    phase = "typing";
+                }
+            }
+        }
+
+        function drawCenteredLine(t) {
+            if (currentLine >= lines.length) return;
+
+            const line = lines[currentLine];
+            const shown = line.slice(0, Math.floor(typedLen));
+            const cursor = (phase === "typing" && Math.floor(t * 4) % 2 === 0) ? "_" : "";
+
+            ctx.font = "12px monospace";
+            ctx.textBaseline = "middle";
+
+            const fullText = shown + cursor;
+            const w = ctx.measureText(fullText).width;
+            const x = (canvas.width / 2) - (w / 2);
+            const y = (canvas.height / 2) - 15; // move text up/down
+
+            if (currentLine === lines.length - 1) {
+                ctx.fillStyle = "#2fffdc";
+                ctx.fillText(fullText, x, y);
+            } else {
+                drawLineWithTeal(fullText, x, y);
+            }
+        }
+
+        // --- Fade + login timing ---
+        let fadeStartTime = null;
+        const fadeDuration = 0.9;   // seconds
+        const postFadeHold = 0.2;   // seconds before showing login
+
+        let start = performance.now();
+
+        // Tell WinForms once when ready to show login
+        let loginSent = false;
+
+        // ✅ helper: send login message (used by skip + auto-finish)
+        function sendShowLogin() {
+            if (loginSent) return;
+            if (window.chrome && window.chrome.webview) {
+                loginSent = true;
+                window.chrome.webview.postMessage("SHOW_LOGIN");
+            }
+        }
+
+        // ✅ Skip button click
+        document.getElementById("skipBtn").addEventListener("click", () => {
+            sendShowLogin();
+        });
+
+        function loop(now) {
+            const t = (now - start) / 1000;
+            const dt = (now - lastTime) / 1000;
+            lastTime = now;
+
+            // clear
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // crisp pixels
+            ctx.imageSmoothingEnabled = false;
+
+            // stars
+            stepStars(starsFar);
+            stepStars(starsNear);
+            drawStars(starsFar, "#446");
+            drawStars(starsNear, "#9cf");
+
+            // rocket
+            const shipX = (canvas.width / 2) - (rocketDrawW / 2);
+            const bob = Math.sin(t * 3) * 2;
+
+            const anyRocketReady = rocket1Ready || rocket2Ready;
+            if (anyRocketReady) {
+                const rocket = (Math.floor(t * 8) % 2 === 0) ? rocketImg1 : rocketImg2;
+                const imgToDraw =
+                    (rocket === rocketImg1 && rocket1Ready) ? rocketImg1 :
+                        (rocket === rocketImg2 && rocket2Ready) ? rocketImg2 :
+                            (rocket1Ready ? rocketImg1 : rocketImg2);
+
+                ctx.drawImage(imgToDraw, shipX, shipY + bob, rocketDrawW, rocketDrawH);
+            } else {
+                ctx.fillStyle = "#0f0";
+                ctx.font = "10px monospace";
+                ctx.fillText("Loading rocket images...", 10, 12);
+            }
+
+            // typing
+            updateTyping(dt);
+            drawCenteredLine(t);
+
+            const done = currentLine >= lines.length;
+            if (done && fadeStartTime === null) fadeStartTime = t;
+
+            // fade overlay
+            if (fadeStartTime !== null) {
+                const fadeAlpha = Math.min((t - fadeStartTime) / fadeDuration, 1);
+                ctx.fillStyle = `rgba(0,0,0,${fadeAlpha})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // show login ONLY after fade done
+            const showLogin = fadeStartTime !== null && (t - fadeStartTime) >= (fadeDuration + postFadeHold);
+            if (showLogin) {
+                sendShowLogin();
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
